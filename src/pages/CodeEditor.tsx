@@ -1,8 +1,33 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Editor from '@monaco-editor/react';
 import { FileCode } from 'lucide-react';
 
-import { useEditorStore } from '../hooks/useEditorStore';
+import { useAppDispatch, useAppSelector } from '../hooks/reduxHooks';
+import { FileNode } from '../types/editor'; // Add this import
+import {
+  selectTree,
+  selectRootPath,
+  selectTabs,
+  selectActiveTabId,
+  selectActiveTab,
+  selectOutput,
+  selectIsLoading,
+  openFolder,
+  openFileDialog,
+  openFilePath,
+  toggleFolder,
+  saveFile,
+  saveFileAs,
+  newFile,
+  newFolder,
+  deleteEntry_,
+  handleEditorChange,
+  closeTab,
+  setActiveTabId,
+  runCode,
+  clearOutput,
+  refreshFolder,
+} from '../store/editorSlice';
 import { Sidebar } from '../components/Sidebar';
 import { EditorTabBar } from '../components/TabBar';
 import { TitleBar } from '../components/TitleBar';
@@ -10,10 +35,38 @@ import { OutputPanel } from '../components/OutputPanel';
 import { StatusBar } from '../components/StatusBar';
 
 export default function CodeEditor() {
-  const store = useEditorStore();
+  const dispatch = useAppDispatch();
+  
+  // Selectors
+  const tree = useAppSelector(selectTree);
+  const rootPath = useAppSelector(selectRootPath);
+  const tabs = useAppSelector(selectTabs);
+  const activeTabId = useAppSelector(selectActiveTabId);
+  const activeTab = useAppSelector(selectActiveTab);
+  const output = useAppSelector(selectOutput);
+  const isLoading = useAppSelector(selectIsLoading);
+
+  // Local state
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(true);
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 's') {
+        e.preventDefault();
+        dispatch(saveFile());
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'S') {
+        e.preventDefault();
+        dispatch(saveFileAs());
+      }
+    };
+    
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [dispatch]);
 
   const handleEditorMount = (editor: any) => {
     editor.onDidChangeCursorPosition((e: any) => {
@@ -21,32 +74,45 @@ export default function CodeEditor() {
     });
   };
 
+  const handleRunCode = () => {
+    dispatch(runCode());
+    setConsoleOpen(true);
+  };
+
+  const handleOpenFileNode = async (node: FileNode) => {
+    if (node.type === 'file') {
+      dispatch(openFilePath(node.path));
+    }
+  };
+
+  const handleToggleFolder = (node: FileNode) => {
+    dispatch(toggleFolder(node));
+  };
+
+  const handleRefresh = () => {
+    if (rootPath) {
+      dispatch(refreshFolder(rootPath));
+    } else {
+      dispatch(openFolder());
+    }
+  };
+
   return (
     <div
       className="flex flex-col h-screen w-full overflow-hidden"
       style={{ background: '#1e1e1e', color: '#cccccc' }}
-      onKeyDown={e => {
-        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 's') {
-          e.preventDefault();
-          store.saveFile();
-        }
-        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'S') {
-          e.preventDefault();
-          store.saveFileAs();
-        }
-      }}
       tabIndex={-1}
     >
       {/* ── Title Bar ── */}
       <TitleBar
-        activeLanguage={store.activeTab?.language ?? 'plaintext'}
-        hasActiveTab={!!store.activeTab}
+        activeLanguage={activeTab?.language ?? 'plaintext'}
+        hasActiveTab={!!activeTab}
         sidebarOpen={sidebarOpen}
         consoleOpen={consoleOpen}
-        onOpenFolder={store.openFolder}
-        onOpenFile={store.openFileDialog}
-        onSave={store.saveFile}
-        onRun={() => { store.runCode(); setConsoleOpen(true); }}
+        onOpenFolder={() => dispatch(openFolder())}
+        onOpenFile={() => dispatch(openFileDialog())}
+        onSave={() => dispatch(saveFile())}
+        onRun={handleRunCode}
         onToggleSidebar={() => setSidebarOpen(v => !v)}
         onToggleConsole={() => setConsoleOpen(v => !v)}
         onLanguageChange={() => {/* handled via select in TitleBar */}}
@@ -58,17 +124,17 @@ export default function CodeEditor() {
         {/* ── Sidebar ── */}
         {sidebarOpen && (
           <Sidebar
-            tree={store.tree}
-            rootPath={store.rootPath}
-            activeFilePath={store.activeTab?.path ?? null}
-            isLoading={store.isLoading}
-            onFileClick={store.openFileNode}
-            onFolderToggle={store.toggleFolder}
-            onOpenFolder={store.openFolder}
-            onNewFile={store.newFile}
-            onNewFolder={store.newFolder}
-            onDelete={store.deleteFile}
-            onRefresh={store.openFolder}
+            tree={tree}
+            rootPath={rootPath}
+            activeFilePath={activeTab?.path ?? null}
+            isLoading={isLoading}
+            onFileClick={handleOpenFileNode}
+            onFolderToggle={handleToggleFolder}
+            onOpenFolder={() => dispatch(openFolder())}
+            onNewFile={(path, name) => dispatch(newFile({ parentPath: path, fileName: name }))}
+            onNewFolder={(path, name) => dispatch(newFolder({ parentPath: path, folderName: name }))}
+            onDelete={(node) => dispatch(deleteEntry_(node))}
+            onRefresh={handleRefresh}
           />
         )}
 
@@ -77,22 +143,22 @@ export default function CodeEditor() {
 
           {/* ── Tab Bar ── */}
           <EditorTabBar
-            tabs={store.tabs}
-            activeTabId={store.activeTabId}
-            onTabClick={store.setActiveTabId}
-            onTabClose={store.closeTab}
+            tabs={tabs}
+            activeTabId={activeTabId}
+            onTabClick={(id) => dispatch(setActiveTabId(id))}
+            onTabClose={(id) => dispatch(closeTab(id))}
             onNewTab={() => {}}
           />
 
           {/* ── Monaco Editor ── */}
           <div className="flex-1 overflow-hidden">
-            {store.activeTab ? (
+            {activeTab ? (
               <Editor
                 height="100%"
-                language={store.activeTab.language}
-                value={store.activeTab.content}
+                language={activeTab.language}
+                value={activeTab.content}
                 theme="vs-dark"
-                onChange={store.handleEditorChange}
+                onChange={(value) => dispatch(handleEditorChange(value))}
                 onMount={handleEditorMount}
                 options={{
                   minimap: { enabled: false },
@@ -118,13 +184,13 @@ export default function CodeEditor() {
                 <p className="text-[13px]">Open a folder or file to get started</p>
                 <div className="flex gap-3 mt-1">
                   <button
-                    onClick={store.openFolder}
+                    onClick={() => dispatch(openFolder())}
                     className="text-[12px] text-blue-400 hover:text-blue-300 border border-blue-400/30 hover:border-blue-400/60 px-3 py-1.5 rounded"
                   >
                     Open Folder
                   </button>
                   <button
-                    onClick={store.openFileDialog}
+                    onClick={() => dispatch(openFileDialog())}
                     className="text-[12px] text-gray-400 hover:text-gray-300 border border-gray-600 hover:border-gray-400 px-3 py-1.5 rounded"
                   >
                     Open File
@@ -137,8 +203,8 @@ export default function CodeEditor() {
           {/* ── Output Panel ── */}
           {consoleOpen && (
             <OutputPanel
-              lines={store.output}
-              onClear={store.clearOutput}
+              lines={output}
+              onClear={() => dispatch(clearOutput())}
               onClose={() => setConsoleOpen(false)}
             />
           )}
@@ -147,9 +213,9 @@ export default function CodeEditor() {
 
       {/* ── Status Bar ── */}
       <StatusBar
-        language={store.activeTab?.language ?? 'plaintext'}
-        isDirty={store.activeTab?.isDirty ?? false}
-        filePath={store.activeTab?.path ?? null}
+        language={activeTab?.language ?? 'plaintext'}
+        isDirty={activeTab?.isDirty ?? false}
+        filePath={activeTab?.path ?? null}
         line={cursorPos.line}
         col={cursorPos.col}
       />

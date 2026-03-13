@@ -3,10 +3,14 @@
 // import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 import CodeEditor from "./pages/CodeEditor";
+import { Provider } from 'react-redux';
+import { store } from './store';
 
 function App() {
   return <>
-    <CodeEditor />
+    <Provider store={store}>
+      <CodeEditor />
+    </Provider>
   </>;
 }
 
